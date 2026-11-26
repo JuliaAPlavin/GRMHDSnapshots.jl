@@ -603,17 +603,17 @@ end
         gks = ks_gcov(r, θ, a); gbl = bl_gcov(r, θ, a)
         # coordinate vectors and timelike fluid velocities
         for v in (vs..., map(ũ -> fluid_ucon(ũ, r, θ, a), ũs)...)
-            vbl = @inferred ks_to_bl(v, r, θ, a)
+            vbl = @inferred ks_to_bl(v, r, a)
             @test vbl ≈ J*v rtol = 1e-12
             @test vbl'*gbl*vbl ≈ v'*gks*v rtol = 1e-10 atol = 1e-10*sum(abs2, v)
         end
         # metric pullback: the KS metric is J' g_BL J
         @test J'*gbl*J ≈ gks rtol = 1e-10 atol = 1e-10
         # vʳ = 0: unchanged
-        @test ks_to_bl(SVector(1.3, 0.0, -0.2, 0.05), r, θ, a) == SVector(1.3, 0.0, -0.2, 0.05)
+        @test ks_to_bl(SVector(1.3, 0.0, -0.2, 0.05), r, a) == SVector(1.3, 0.0, -0.2, 0.05)
     end
     # precision is carried through
-    @test ks_to_bl(SVector(1f0, 0.5f0, 0f0, 0.1f0), 6f0, 1f0, 0.9f0) isa SVector{4,Float32}
+    @test ks_to_bl(SVector(1f0, 0.5f0, 0f0, 0.1f0), 6f0, 0.9f0) isa SVector{4,Float32}
 end
 
 @testitem "field magnitudes: metric norms, not raw component norms" begin
