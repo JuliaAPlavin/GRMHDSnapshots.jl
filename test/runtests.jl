@@ -249,7 +249,7 @@ end
     a = snap.spin
 
     # Physical invariants of the reconstructed plasma state at sampled cells:
-    # u·u = -1 (timelike, normalized) and b·u = 0 (comoving field ⊥ 4-velocity), bsq ≥ 0.
+    # u·u = -1 (timelike, normalized) and b·u = 0 (comoving field ⊥ 4-velocity), bsq = b·b ≥ 0.
     for (i, j, k) in ((20, 16, 12), (10, 8, 3), (40, 24, 20), (5, 30, 1))
         r = snap.grid.r_prof[i]; θ = snap.grid.th_grid[i, j]
         (; ũ, B) = snap.fluid[φ=k, θ=j, r=i]
@@ -257,8 +257,11 @@ end
         (; u, b, bsq) = plasma_state(ũ, B, r, θ, a)
         @test u' * g * u ≈ -1 rtol = 1e-6
         @test b' * g * u ≈ 0 atol = 1e-6 * sqrt(abs(u' * g * u) * max(bsq, eps()))
+        @test bsq ≈ b' * g * b rtol = 1e-12
         @test bsq ≥ 0
     end
+    # a weak field whose b·b underflows in Float32 (b'*g*b gives −0 here): +0
+    @test plasma_state(SVector(0f0, 0f0, 0f0), SVector(-1f-23, -1f-27, -1f-31), 10f0, 0.5f0, 0.9f0).bsq === 0f0
 
     # Lapse → 1 far away; finite and in (0,1] at moderate r.
     @test lapse(1e6, 1.0, a) ≈ 1 rtol = 1e-5

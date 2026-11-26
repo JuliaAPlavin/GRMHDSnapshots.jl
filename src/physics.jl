@@ -21,10 +21,8 @@ end
 # proper coordinate-invariant magnitude of V^i — a raw Euclidean component norm instead mixes the
 # radial (per-length) and angular (per-radian) parts and is not a real magnitude.
 @inline spatial_norm(V::SVector{3}, r, θ, a) = _spatial_norm(V, ks_gcov(r, θ, a))
-@inline function _spatial_norm(V::SVector{3}, g::SMatrix{4,4})
-    γ = g[SVector(2, 3, 4), SVector(2, 3, 4)]
-    sqrt(V'*γ*V)
-end
+@inline _spatial_norm(V::SVector{3}, g::SMatrix{4,4}) = sqrt(_spatial_norm2(V, g))
+@inline _spatial_norm2(V::SVector{3}, g::SMatrix{4,4}) = (γ = g[SVector(2, 3, 4), SVector(2, 3, 4)]; V'*γ*V)
 
 # Gammie relative-velocity → contravariant 4-velocity u^μ (KS). Uses the closed-form KS inverse-metric
 # row g^{tμ} = (-(1+2r/ρ²), 2r/ρ², 0, 0): only u^t and u^r differ from the relative velocity. `tr = 2r/ρ²`
@@ -113,7 +111,7 @@ Reconstruct the frame-invariant plasma state at a KS point from interpolated pri
 Named tuple `(u, b, bsq)`:
 - `u::SVector{4}`   — contravariant KS 4-velocity u^μ (normalized, u·u = -1).
 - `b::SVector{4}`   — comoving field 4-vector b^μ (orthogonal to u, b·u = 0).
-- `bsq`             — invariant b·b in code units (B²[Gauss] = bsq·bunit²).
+- `bsq`             — invariant b·b ≥ 0 in code units (B²[Gauss] = bsq·bunit²).
 """
 # Core reconstruction given the precomputed metric `g` — lets callers that already hold `g` (e.g. the
 # per-(r,θ) slab in `map_plasma`) skip rebuilding it.
@@ -121,7 +119,9 @@ Named tuple `(u, b, bsq)`:
     u = gammie_ucon(ũ, g)
     ucov = g*u
     b = harm_bcon(B, u, ucov)
-    (; u, b, bsq = b'*g*b)
+    # b·b = (γᵢⱼBⁱBʲ + (bᵗ)²)/(uᵗ)²: non-negative terms (KS t-slices are spacelike), so no cancellation, and a
+    # weak field that underflows gives +0, never −0
+    (; u, b, bsq = (_spatial_norm2(B, g) + b[1]^2)/u[1]^2)
 end
 @inline plasma_state(ũ::SVector{3}, B::SVector{3}, r, θ, a) = _plasma_state(ũ, B, ks_gcov(r, θ, a))
 
