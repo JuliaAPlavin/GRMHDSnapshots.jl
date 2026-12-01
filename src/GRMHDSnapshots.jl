@@ -120,6 +120,9 @@ along a last axis, `(:φ, :θ, :r, :t)`, and `t` their times, strictly increasin
 `t[i]`. `grid` (a [`TensorGrid`](@ref)), `R`, `spin`, `gam`, `M_unit` and `MBH` are those of every snapshot.
 [`sample`](@ref) takes a rule in time, such as [`Nearest`](@ref).
 
+`snapshots` may be a lazy vector, such as `mapview(load, idxs)`: then only the first snapshot and the one being copied are
+in memory beside the sequence.
+
 Throws an `ArgumentError` unless the snapshots are on equal `TensorGrid`s, agree in `R`, `spin`, `gam`, `M_unit`, `MBH`
 and the fluid record type, and have strictly increasing times.
 """
@@ -134,16 +137,21 @@ struct GRMHDSequence{F, G<:TensorGrid, T, Ts, Rt, Um<:Union{Nothing,SolarMass}, 
     MBH::Ub
 end
 
-function GRMHDSequence(snaps::AbstractVector{<:GRMHDSnapshot})
-    all(s -> s.grid isa TensorGrid, snaps) || throw(ArgumentError("a GRMHDSequence takes snapshots on a TensorGrid only"))
-    foreach((:grid, :R, :spin, :gam, :M_unit, :MBH)) do k
-        allequal(s -> getproperty(s, k), snaps) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in `$k`"))
+function GRMHDSequence(snaps::AbstractVector)
+    s1 = first(snaps)
+    fluid = similar(parent(s1.fluid), size(s1.fluid)..., length(snaps))
+    t = map(eachindex(snaps), axes(fluid, 4)) do j, i
+        s = j == firstindex(snaps) ? s1 : snaps[j]     # each snapshot read once
+        s.grid isa TensorGrid || throw(ArgumentError("a GRMHDSequence takes snapshots on a TensorGrid only"))
+        foreach((:grid, :R, :spin, :gam, :M_unit, :MBH)) do k
+            isequal(getproperty(s, k), getproperty(s1, k)) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in `$k`"))
+        end
+        eltype(s.fluid) == eltype(s1.fluid) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in the fluid record type"))
+        copyto!(view(fluid, :, :, :, i), parent(s.fluid))
+        s.t
     end
-    allequal(s -> eltype(s.fluid), snaps) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in the fluid record type"))
-    t = map(s -> s.t, snaps)
     issorted(t; lt = ≤) || throw(ArgumentError("the snapshot times $t are not strictly increasing"))
-    s = first(snaps)
-    GRMHDSequence(NamedDimsArray(stack(s -> parent(s.fluid), snaps), (:φ, :θ, :r, :t)), s.grid, s.R, s.spin, s.gam, t, s.M_unit, s.MBH)
+    GRMHDSequence(NamedDimsArray(fluid, (:φ, :θ, :r, :t)), s1.grid, s1.R, s1.spin, s1.gam, t, s1.M_unit, s1.MBH)
 end
 
 # A snapshot or a sequence: they have the same units and radial extent.
