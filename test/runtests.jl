@@ -1441,13 +1441,14 @@ end
         @inferred flow_speed(sb)
     end
 
-    # out-of-grid zeros have the in-grid type: Float32 fluid with Float64 grid and point, and all Float32; both grid kinds
+    # out-of-grid zeros have the in-grid type, both grid kinds: Float32 fluid with a Float64 point on a Float64 or
+    # Float32 grid, and all Float32
     f32(A) = map(c -> map(x -> Float32.(x), c), A)
     tg32 = TensorGrid(Float32.(r_prof), Float32.(th_grid), Float32(tg.φ0), Float32(tg.dφ))
     bg32 = BlockGrid(HAMRSph(), level, coord, nb, Float32.(startx), Float32.(ext0),
                      Interval(Float32(first(r_prof)), Float32(last(r_prof))))
     for (grid, grid32, A) in ((tg, tg32, T), (bg, bg32, toblocks(T))),
-        (s, P) in ((mk(f32(A), grid), Float64), (mk(f32(A), grid32), Float32))
+        (s, P) in ((mk(f32(A), grid), Float64), (mk(f32(A), grid32), Float64), (mk(f32(A), grid32), Float32))
         vi = @inferred sample(s, P.((5.0, 1.0, 2.0))...)
         vo = @inferred sample(s, P.((0.0, 0.0, 1000.0))...)
         @test typeof(vi) == typeof(vo) && eltype(vi.ũ) == eltype(vi.B) == P

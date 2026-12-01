@@ -717,8 +717,8 @@ Maximum radial grid coordinate.
 r_max(s::GRMHDSnapshot) = rightendpoint(r_extent(s.grid))
 
 # The grid interface: `r_extent(grid)`, the radial interval with data; `_grid_sample(grid, fluid, q)`, the fluid record
-# at the grid-frame Cartesian point q in grid components, or `nothing` outside the grid; `_grid_zero(grid, fluid)`, the
-# out-of-grid record, of the type `_grid_sample` returns inside; `_map_cells(f, grid, snap, foreach_r)`.
+# at the grid-frame Cartesian point q in grid components, or `nothing` outside the grid; `_grid_zero(grid, fluid, q)`,
+# the out-of-grid record, of the type `_grid_sample` returns inside at q; `_map_cells(f, grid, snap, foreach_r)`.
 r_extent(g::TensorGrid) = g.r_extent
 r_extent(g::BlockGrid) = g.r_extent
 
@@ -787,8 +787,10 @@ end
     st === nothing ? nothing : _apply_stencil(st, A)
 end
 
-# `_lerp` with a weight promotes the zero to the interpolated type (Float32 field → Float64).
-@inline _grid_zero(g::TensorGrid, A) = (z0 = _zero(eltype(A)); _lerp(z0, z0, one(eltype(g.r_prof))))
+# `_lerp` with a weight of the stencil's type promotes the zero as interpolation does (Float32 field → Float64);
+# the stencil weights are in the precision of q and the grid together
+@inline _grid_zero(g::TensorGrid, A, q) = (z0 = _zero(eltype(A));
+    _lerp(z0, z0, one(promote_type(eltype(q), eltype(g.r_prof), eltype(g.th_grid), typeof(g.φ0)))))
 
 # x mod 2π in x's own precision.
 @inline _wrap2π(x) = (t = 2*oftype(x, π); x - t*floor(x/t))
@@ -814,7 +816,7 @@ end
     @inbounds A[k+1, j+1, i+1, b]
 end
 
-_grid_zero(g::BlockGrid, A) = _zero(eltype(A))
+_grid_zero(g::BlockGrid, A, q) = _zero(eltype(A))
 
 _rotation(::Val{M}) where {M} = M
 
@@ -865,7 +867,7 @@ The fluid record at the spin-frame Cartesian position `(x, y, z)`: trilinearly i
 
 # Returns
 - Record with the keys of `snapshot.fluid`, e.g. `(; ρ, ug, ũ, B)`, vectors in spin-frame Kerr-Schild components; on a
-  `TensorGrid` in the grid precision (`eltype(snapshot.grid.r_prof)`), on a `BlockGrid` scalars in the fluid precision
+  `TensorGrid` in the precision of the grid promoted with the point's, on a `BlockGrid` scalars in the fluid precision
   and vectors promoted to the point's; zeros of the same type outside the grid.
 """
 @inline function sample(s::GRMHDSnapshot, x, y, z)
@@ -874,7 +876,7 @@ The fluid record at the spin-frame Cartesian position `(x, y, z)`: trilinearly i
     q = R'*p
     v = _grid_sample(s.grid, s.fluid, q)
     # Not converted: the frame is NaN at r = 0.
-    v === nothing && return map(c -> _tospin_zero(c, p), _grid_zero(s.grid, s.fluid))
+    v === nothing && return map(c -> _tospin_zero(c, p), _grid_zero(s.grid, s.fluid, q))
     fr = _sample_frame(R, p, q)
     map(c -> _tospin(c, fr), v)
 end
