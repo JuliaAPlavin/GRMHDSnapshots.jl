@@ -138,8 +138,18 @@ end
     @test alloc(seq, 3.0, -4.0, 2.0, 106.6, Nearest()) == 0
     @test alloc(s1, 3.0, -4.0, 2.0) == 0
 
+    # the snapshot at a time: the same nearest one, a view of the sequence's fluid
+    for (t, s) in cases
+        st = @inferred snapshot(seq, t, Nearest())
+        @test st isa GRMHDSnapshot && st.t === s.t && st.fluid == s.fluid && dimnames(st.fluid) == (:φ, :θ, :r)
+        @test st.grid === seq.grid && st.R === seq.R && (st.spin, st.gam, st.M_unit, st.MBH) === (s.spin, s.gam, s.M_unit, s.MBH)
+        @test parent(parent(st.fluid)) === parent(seq.fluid)
+        @test all(p -> sample(st, p...) === sample(s, p...), [pts_in; pts_out])
+    end
+
     # no rule, no method
     @test_throws MethodError sample(seq, 5.0, 0.0, 0.0, 103.0)
+    @test_throws MethodError snapshot(seq, 103.0)
 
     # one snapshot: every time gives it
     seq1 = GRMHDSequence([s2])

@@ -15,7 +15,7 @@ import Mmap
 using Zarr: zopen, ZGroup
 using ZarrZfp
 
-export GRMHDSnapshot, GRMHDSequence, Nearest, TensorGrid, BlockGrid, load_snapshot, resample, load_koral, load_iharm, load_hamr, load_grid, r_min, r_max,
+export GRMHDSnapshot, GRMHDSequence, Nearest, snapshot, TensorGrid, BlockGrid, load_snapshot, resample, load_koral, load_iharm, load_hamr, load_grid, r_min, r_max,
     plasma_state, map_plasma, fluid_ucon, fluid_velocity, flow_speed, proper_velocity, lapse, grav_redshift, volume_ratio, ks_to_bl, lunit, rhounit, bunit, eddington_mass_unit,
     comoving_bsq, comoving_B_gauss, bfield_magnitude, magnetization, plasma_beta
 
@@ -118,7 +118,7 @@ end
 Snapshots of one simulation run as one dataset, the time-resolved [`GRMHDSnapshot`](@ref): `fluid` holds their records
 along a last axis, `(:φ, :θ, :r, :t)`, and `t` their times, strictly increasing, so `fluid[t = i]` is the fluid at time
 `t[i]`. `grid` (a [`TensorGrid`](@ref)), `R`, `spin`, `gam`, `M_unit` and `MBH` are those of every snapshot.
-[`sample`](@ref) takes a rule in time, such as [`Nearest`](@ref).
+[`sample`](@ref) and [`snapshot`](@ref) take a rule in time, such as [`Nearest`](@ref).
 
 `snapshots` may be a lazy vector, such as `mapview(load, idxs)`: then only the first snapshot and the one being copied are
 in memory beside the sequence.
@@ -160,7 +160,7 @@ const _SnapshotOrSequence = Union{GRMHDSnapshot, GRMHDSequence}
 """
     Nearest()
 
-The rule in time of [`sample`](@ref) on a [`GRMHDSequence`](@ref): the snapshot nearest in time, the earlier of two
+The rule in time of [`sample`](@ref) and [`snapshot`](@ref) on a [`GRMHDSequence`](@ref): the snapshot nearest in time, the earlier of two
 equally near.
 """
 struct Nearest end
@@ -937,6 +937,16 @@ The fluid record at the spin-frame Cartesian position `(x, y, z)` and time `t`: 
 snapshot nearest in time, the earlier of two equally near; before the first or after the last time, that snapshot.
 """
 @inline sample(s::GRMHDSequence, x, y, z, t, ::Nearest) = _sample(s.grid, s.R, view(s.fluid, t = _nearest(s.t, t)), x, y, z)
+
+"""
+    snapshot(sequence, t, Nearest())
+
+The [`GRMHDSnapshot`](@ref) of `sequence` at time `t`: its snapshot nearest in time, as [`sample`](@ref) takes it, a view
+of the sequence's fluid.
+"""
+snapshot(s::GRMHDSequence, t, ::Nearest) = let i = _nearest(s.t, t)
+    GRMHDSnapshot(view(s.fluid, t = i), s.grid, s.R, s.spin, s.gam, s.t[i], s.M_unit, s.MBH)
+end
 
 # `sample` of the records `fluid` on `grid`, the spin frame turned by `Rv` from the grid's.
 @inline function _sample(grid, Rv, fluid, x, y, z)
