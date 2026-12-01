@@ -795,8 +795,9 @@ end
 # x mod 2π in x's own precision.
 @inline _wrap2π(x) = (t = 2*oftype(x, π); x - t*floor(x/t))
 
-# 0-based index of the cell of size h holding offset x, minus o, clamped into 0:n-1.
-@inline _cell_index(x, h, o, n) = clamp(unsafe_trunc(Int, floor(x/h)) - o, 0, n - 1)
+# 0-based index of the cell of size h holding offset x, minus o, clamped into 0:n-1. Int32: GPUs emulate 64-bit integers;
+# o and n are within array sizes, so `% Int32` is exact.
+@inline _cell_index(x, h, o, n) = clamp(unsafe_trunc(Int32, floor(x/h)) - o % Int32, zero(Int32), (n - 1) % Int32)
 
 # Nearest cell: the record of the cell holding q, its indices clamped into the block (points beyond the θ range, round-off
 # at block faces). `nothing` also for a slot without a block.
