@@ -179,9 +179,9 @@ _in_msun(::Nothing) = nothing
 
 # Scale-free dumps (e.g. iharm3d/KHARMA, H-AMR) may lack M_unit and/or MBH; fail loud naming the missing ones
 # rather than compute with `nothing`.
-function _require_units(snap::GRMHDSnapshot, f::Symbol, names::Symbol...)
+function _require_units(snap::_SnapshotOrSequence, f::Symbol, names::Symbol...)
     miss = filter(n -> getproperty(snap, n) === nothing, names)
-    isempty(miss) || throw(ArgumentError("$f needs $(join(miss, " and ")), missing from this snapshot; pass to the loader"))
+    isempty(miss) || throw(ArgumentError("$f needs $(join(miss, " and ")), missing from this $(nameof(typeof(snap))); pass to the loader"))
 end
 
 # Gravitational radius G·MBH/c² of a black-hole mass MBH.
@@ -192,21 +192,21 @@ _rg(MBH) = Unitful.G*MBH/Unitful.c0^2
 
 Gravitational radius r_g = G·MBH/c² in cm. Needs `MBH` only.
 """
-lunit(snap::GRMHDSnapshot) = (_require_units(snap, :lunit, :MBH); ustrip(u"cm", _rg(snap.MBH)))
+lunit(snap::_SnapshotOrSequence) = (_require_units(snap, :lunit, :MBH); ustrip(u"cm", _rg(snap.MBH)))
 
 """
     rhounit(snap)
 
 Code mass-density unit M_unit/r_g³ in g/cm³. Needs both `M_unit` and `MBH`.
 """
-rhounit(snap::GRMHDSnapshot) = (_require_units(snap, :rhounit, :M_unit, :MBH); ustrip(u"g/cm^3", snap.M_unit/_rg(snap.MBH)^3))
+rhounit(snap::_SnapshotOrSequence) = (_require_units(snap, :rhounit, :M_unit, :MBH); ustrip(u"g/cm^3", snap.M_unit/_rg(snap.MBH)^3))
 
 """
     bunit(snap)
 
 Code field unit c·√(4π·ρ_unit) in Gauss. Needs both `M_unit` and `MBH`.
 """
-bunit(snap::GRMHDSnapshot) = (_require_units(snap, :bunit, :M_unit, :MBH); ustrip(u"cm/s", Unitful.c0)*sqrt(4π*rhounit(snap)))
+bunit(snap::_SnapshotOrSequence) = (_require_units(snap, :bunit, :M_unit, :MBH); ustrip(u"cm/s", Unitful.c0)*sqrt(4π*rhounit(snap)))
 
 # Thomson cross-section (8π/3)·r_e², r_e = e²/(4πε₀mₑc²) the classical electron radius.
 const _σT = 8π/3*(Unitful.q^2/(4π*Unitful.ϵ0*Unitful.me*Unitful.c0^2))^2
@@ -217,10 +217,10 @@ const _σT = 8π/3*(Unitful.q^2/(4π*Unitful.ϵ0*Unitful.me*Unitful.c0^2))^2
 
 The mass accreted at the Eddington rate L_Edd/c² (unit radiative efficiency) in one t_g = G·MBH/c³, in M☉; ∝ MBH².
 `M_unit = ṁ·eddington_mass_unit(MBH)` makes a run of code accretion rate Ṁ accrete at ṁ·Ṁ of that rate.
-The snapshot method needs `MBH`.
+The snapshot (or sequence) method needs `MBH`.
 """
 eddington_mass_unit(MBH) = uconvert(u"Msun", 4π*Unitful.G*MBH*Unitful.mp/(Unitful.c0*_σT) * _rg(MBH)/Unitful.c0)
-eddington_mass_unit(snap::GRMHDSnapshot) = (_require_units(snap, :eddington_mass_unit, :MBH); eddington_mass_unit(snap.MBH))
+eddington_mass_unit(snap::_SnapshotOrSequence) = (_require_units(snap, :eddington_mass_unit, :MBH); eddington_mass_unit(snap.MBH))
 
 # ── Full-grid derived arrays, shaped and named like snap.fluid. For cell (φ=k,θ=j,r=i) of a `TensorGrid`: grid coords
 # r_prof[i], th_grid[i,j], φ0 + (k−1)·dφ; fluid record fluid[φ=k,θ=j,r=i]. Results are in the spin frame: vectors in its

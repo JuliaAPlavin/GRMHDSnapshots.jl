@@ -15,7 +15,7 @@ import Mmap
 using Zarr: zopen, ZGroup
 using ZarrZfp
 
-export GRMHDSnapshot, TensorGrid, BlockGrid, load_snapshot, resample, load_koral, load_iharm, load_hamr, load_grid, r_min, r_max,
+export GRMHDSnapshot, GRMHDSequence, Nearest, TensorGrid, BlockGrid, load_snapshot, resample, load_koral, load_iharm, load_hamr, load_grid, r_min, r_max,
     plasma_state, map_plasma, fluid_ucon, fluid_velocity, flow_speed, proper_velocity, lapse, grav_redshift, volume_ratio, ks_to_bl, lunit, rhounit, bunit, eddington_mass_unit,
     comoving_bsq, comoving_B_gauss, bfield_magnitude, magnetization, plasma_beta
 
@@ -35,6 +35,10 @@ struct TensorGrid{Rp, Re, Tg, T}
 end
 
 TensorGrid(r_prof, th_grid, φ0, dφ) = TensorGrid(r_prof, first(r_prof)..last(r_prof), th_grid, φ0, dφ)
+
+# By value: the default compares the arrays by identity. `r_extent` follows from `r_prof`.
+Base.:(==)(a::TensorGrid, b::TensorGrid) = a.r_prof == b.r_prof && a.th_grid == b.th_grid && a.φ0 == b.φ0 && a.dφ == b.dφ
+Base.hash(g::TensorGrid, h::UInt) = hash((g.r_prof, g.th_grid, g.φ0, g.dφ), hash(TensorGrid, h))
 
 """
     BlockGrid(coords, level, coord, nb, startx, ext0, r_extent)
@@ -107,6 +111,51 @@ struct GRMHDSnapshot{F, G, T, Rt, Um<:Union{Nothing,SolarMass}, Ub<:Union{Nothin
     M_unit::Um
     MBH::Ub
 end
+
+"""
+    GRMHDSequence(snapshots)
+
+Snapshots of one simulation run as one dataset, the time-resolved [`GRMHDSnapshot`](@ref): `fluid` holds their records
+along a last axis, `(:φ, :θ, :r, :t)`, and `t` their times, strictly increasing, so `fluid[t = i]` is the fluid at time
+`t[i]`. `grid` (a [`TensorGrid`](@ref)), `R`, `spin`, `gam`, `M_unit` and `MBH` are those of every snapshot.
+[`sample`](@ref) takes a rule in time, such as [`Nearest`](@ref).
+
+Throws an `ArgumentError` unless the snapshots are on equal `TensorGrid`s, agree in `R`, `spin`, `gam`, `M_unit`, `MBH`
+and the fluid record type, and have strictly increasing times.
+"""
+struct GRMHDSequence{F, G<:TensorGrid, T, Ts, Rt, Um<:Union{Nothing,SolarMass}, Ub<:Union{Nothing,SolarMass}}
+    fluid::F
+    grid::G
+    R::Rt
+    spin::T
+    gam::T
+    t::Ts
+    M_unit::Um
+    MBH::Ub
+end
+
+function GRMHDSequence(snaps::AbstractVector{<:GRMHDSnapshot})
+    all(s -> s.grid isa TensorGrid, snaps) || throw(ArgumentError("a GRMHDSequence takes snapshots on a TensorGrid only"))
+    foreach((:grid, :R, :spin, :gam, :M_unit, :MBH)) do k
+        allequal(s -> getproperty(s, k), snaps) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in `$k`"))
+    end
+    allequal(s -> eltype(s.fluid), snaps) || throw(ArgumentError("the snapshots of a GRMHDSequence differ in the fluid record type"))
+    t = map(s -> s.t, snaps)
+    issorted(t; lt = ≤) || throw(ArgumentError("the snapshot times $t are not strictly increasing"))
+    s = first(snaps)
+    GRMHDSequence(NamedDimsArray(stack(s -> parent(s.fluid), snaps), (:φ, :θ, :r, :t)), s.grid, s.R, s.spin, s.gam, t, s.M_unit, s.MBH)
+end
+
+# A snapshot or a sequence: they have the same units and radial extent.
+const _SnapshotOrSequence = Union{GRMHDSnapshot, GRMHDSequence}
+
+"""
+    Nearest()
+
+The rule in time of [`sample`](@ref) on a [`GRMHDSequence`](@ref): the snapshot nearest in time, the earlier of two
+equally near.
+"""
+struct Nearest end
 
 """
     load_snapshot(path; kwargs...)
@@ -702,9 +751,9 @@ end
 Minimum radial grid coordinate.
 
 # Arguments
-- `snapshot`: Loaded `GRMHDSnapshot`.
+- `snapshot`: Loaded `GRMHDSnapshot`, or a `GRMHDSequence`.
 """
-r_min(s::GRMHDSnapshot) = leftendpoint(r_extent(s.grid))
+r_min(s::_SnapshotOrSequence) = leftendpoint(r_extent(s.grid))
 
 """
     r_max(snapshot)
@@ -712,9 +761,9 @@ r_min(s::GRMHDSnapshot) = leftendpoint(r_extent(s.grid))
 Maximum radial grid coordinate.
 
 # Arguments
-- `snapshot`: Loaded `GRMHDSnapshot`.
+- `snapshot`: Loaded `GRMHDSnapshot`, or a `GRMHDSequence`.
 """
-r_max(s::GRMHDSnapshot) = rightendpoint(r_extent(s.grid))
+r_max(s::_SnapshotOrSequence) = rightendpoint(r_extent(s.grid))
 
 # The grid interface: `r_extent(grid)`, the radial interval with data; `_grid_sample(grid, fluid, q)`, the fluid record
 # at the grid-frame Cartesian point q in grid components, or `nothing` outside the grid; `_grid_zero(grid, fluid, q)`,
@@ -871,15 +920,32 @@ The fluid record at the spin-frame Cartesian position `(x, y, z)`: trilinearly i
   `TensorGrid` in the precision of the grid promoted with the point's, on a `BlockGrid` scalars in the fluid precision
   and vectors promoted to the point's; zeros of the same type outside the grid.
 """
-@inline function sample(s::GRMHDSnapshot, x, y, z)
-    R = _rotation(s.R)
+@inline sample(s::GRMHDSnapshot, x, y, z) = _sample(s.grid, s.R, s.fluid, x, y, z)
+
+"""
+    sample(sequence, x, y, z, t, Nearest())
+
+The fluid record at the spin-frame Cartesian position `(x, y, z)` and time `t`: `sample(snapshot, x, y, z)` of the
+snapshot nearest in time, the earlier of two equally near; before the first or after the last time, that snapshot.
+"""
+@inline sample(s::GRMHDSequence, x, y, z, t, ::Nearest) = _sample(s.grid, s.R, view(s.fluid, t = _nearest(s.t, t)), x, y, z)
+
+# `sample` of the records `fluid` on `grid`, the spin frame turned by `Rv` from the grid's.
+@inline function _sample(grid, Rv, fluid, x, y, z)
+    R = _rotation(Rv)
     p = SVector(x, y, z)
     q = R'*p
-    v = _grid_sample(s.grid, s.fluid, q)
+    v = _grid_sample(grid, fluid, q)
     # Not converted: the frame is NaN at r = 0.
-    v === nothing && return map(c -> _tospin_zero(c, p), _grid_zero(s.grid, s.fluid, q))
+    v === nothing && return map(c -> _tospin_zero(c, p), _grid_zero(grid, fluid, q))
     fr = _sample_frame(R, p, q)
     map(c -> _tospin(c, fr), v)
+end
+
+# Index of the time in the increasing `ts` nearest to t, the earlier of two equally near. GPU-safe.
+@inline function _nearest(ts, t)
+    i = bsearchlast(ts, t)
+    @inbounds i < length(ts) && ts[i+1] - t < t - ts[i] ? i + 1 : i
 end
 
 include("physics.jl")
@@ -892,5 +958,8 @@ Adapt.adapt_structure(to, g::BlockGrid) = BlockGrid(g.coords, Adapt.adapt(to, g.
 
 Adapt.adapt_structure(to, s::GRMHDSnapshot) = GRMHDSnapshot(
     Adapt.adapt(to, s.fluid), Adapt.adapt(to, s.grid), s.R, s.spin, s.gam, s.t, s.M_unit, s.MBH)
+
+Adapt.adapt_structure(to, s::GRMHDSequence) = GRMHDSequence(
+    Adapt.adapt(to, s.fluid), Adapt.adapt(to, s.grid), s.R, s.spin, s.gam, Adapt.adapt(to, s.t), s.M_unit, s.MBH)
 
 end

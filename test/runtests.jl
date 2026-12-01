@@ -101,6 +101,95 @@ end
     @test snap2.R === snap.R === Val(one(SMatrix{3,3,Int}))
 end
 
+@testitem "GRMHDSequence: nearest-time sample, construction, units, Adapt" begin
+    using Adapt, NamedDims, Zarr, StaticArrays, Accessors, Unitful, UnitfulAstro
+    using GRMHDSnapshots: sample, HAMRSph
+    using GRMHDSnapshots.IntervalSets: Interval
+
+    store = zopen(joinpath(@__DIR__, "data", "koral_sample.zarr"), "r")
+    snap = load_koral(store, "snap002000"; MBH = 6.5e9u"Msun", M_unit = 5e-8u"Msun")
+    # three snapshots of clearly different fluid at non-uniform times (gaps 3 and 7)
+    s1 = @set snap.t = 100.0
+    s2 = setproperties(s1; t = 103.0, fluid = map(c -> map(x -> 2x, c), snap.fluid))
+    s3 = setproperties(s1; t = 110.0, fluid = map(c -> (ρ = c.ρ + 1f0, ũ = -c.ũ, B = c.B .+ 0.5f0), snap.fluid))
+    seq = GRMHDSequence([s1, s2, s3])
+
+    @test seq.t == [100.0, 103.0, 110.0]
+    @test dimnames(seq.fluid) == (:φ, :θ, :r, :t) && size(seq.fluid) == (24, 32, 48, 3)
+    @test parent(seq.fluid) isa Array{eltype(snap.fluid), 4}
+    @test seq.fluid[t = 1] == s1.fluid && seq.fluid[t = 2] == s2.fluid && seq.fluid[t = 3] == s3.fluid
+    @test seq.grid === s1.grid && seq.R === s1.R && (seq.spin, seq.gam, seq.M_unit, seq.MBH) === (s1.spin, s1.gam, s1.M_unit, s1.MBH)
+
+    # nearest snapshot: before the first, either side of and at each midpoint (101.5, 106.5: the earlier), at a
+    # snapshot time, after the last
+    cases = [(90.0, s1), (100.0, s1), (101.4, s1), (101.5, s1), (101.6, s2), (103.0, s2), (106.4, s2), (106.5, s2),
+             (106.6, s3), (110.0, s3), (500.0, s3)]
+    pts_in = [(5.0, 0.0, 0.0), (3.0, -4.0, 2.0), (0.0, 0.0, 6.0), (-7.0, 1e-9, 0.3)]
+    pts_out = [(0.0, 0.0, 10 * r_max(snap)), (0.1 * r_min(snap), 0.0, 0.0)]
+    # the three snapshots sample differently at every point inside, so each case tells which one was taken
+    @test all(p -> allunique(map(s -> sample(s, p...), (s1, s2, s3))), pts_in)
+    for (t, s) in cases, p in [pts_in; pts_out], P in (Float64, Float32)
+        @test @inferred(sample(seq, P.(p)..., t, Nearest())) === sample(s, P.(p)...)
+    end
+    @test sample(seq, pts_out[1]..., 103.0, Nearest()) === (ρ = 0.0, ũ = zero(SVector{3,Float64}), B = zero(SVector{3,Float64}))
+
+    alloc(s, args...) = @allocated sample(s, args...)
+    alloc(seq, 3.0, -4.0, 2.0, 106.6, Nearest()); alloc(s1, 3.0, -4.0, 2.0)
+    @test alloc(seq, 3.0, -4.0, 2.0, 106.6, Nearest()) == 0
+    @test alloc(s1, 3.0, -4.0, 2.0) == 0
+
+    # no rule, no method
+    @test_throws MethodError sample(seq, 5.0, 0.0, 0.0, 103.0)
+
+    # one snapshot: every time gives it
+    seq1 = GRMHDSequence([s2])
+    @test seq1.t == [103.0] && size(seq1.fluid) == (24, 32, 48, 1)
+    @test all(t -> sample(seq1, 3.0, -4.0, 2.0, t, Nearest()) === sample(s2, 3.0, -4.0, 2.0), (0.0, 103.0, 1e6))
+
+    # grids equal by value but separately loaded (distinct arrays) are accepted
+    s4 = setproperties(load_koral(store, "snap002000"; MBH = 6.5e9u"Msun", M_unit = 5e-8u"Msun"); t = 120.0)
+    @test s4.grid.r_prof !== s1.grid.r_prof && s4.grid == s1.grid && hash(s4.grid) == hash(s1.grid)
+    @test GRMHDSequence([s1, s4]).t == [100.0, 120.0]
+
+    # every condition: TensorGrid, equal grids, R, scalars and units, record type, strictly increasing times
+    bg = BlockGrid(HAMRSph(), [zero(SVector{3,Int32})], [zero(SVector{3,Int32})], (1, 1, 1), SVector(log(2.0), -0.9, 0.0),
+                   SVector(log(50.0), 1.8, 2π), Interval(2.0, 100.0))
+    sb = GRMHDSnapshot(NamedDimsArray(fill(first(snap.fluid), 2, 2, 2, 1), (:φ, :θ, :r, :block)), bg, s1.R, s1.spin, s1.gam, 105.0,
+                       s1.M_unit, s1.MBH)
+    @test_throws ArgumentError("a GRMHDSequence takes snapshots on a TensorGrid only") GRMHDSequence([sb])
+    @test_throws ArgumentError("a GRMHDSequence takes snapshots on a TensorGrid only") GRMHDSequence([s1, sb])
+    differ(k) = ArgumentError("the snapshots of a GRMHDSequence differ in `$k`")
+    @test_throws differ(:grid) GRMHDSequence([s1, @set s2.grid.φ0 = s1.grid.φ0 + 0.1])
+    @test_throws differ(:grid) GRMHDSequence([s1, @set s2.grid.th_grid = s1.grid.th_grid .+ 1e-3])
+    @test_throws differ(:grid) GRMHDSequence([s1, @set s2.grid.r_prof = s1.grid.r_prof .* (1 + 1e-12)])
+    @test_throws differ(:R) GRMHDSequence([s1, @set s2.R = Val(SMatrix{3,3,Int}(0, 0, -1, 0, 1, 0, 1, 0, 0))])
+    @test_throws differ(:spin) GRMHDSequence([s1, @set s2.spin = 0.5])
+    @test_throws differ(:gam) GRMHDSequence([s1, @set s2.gam = 5/3])
+    @test_throws differ(:M_unit) GRMHDSequence([s1, @set s2.M_unit = 6e-8u"Msun"])
+    @test_throws differ(:M_unit) GRMHDSequence([s1, @set s2.M_unit = nothing])
+    @test_throws differ(:MBH) GRMHDSequence([s1, @set s2.MBH = 4e6u"Msun"])
+    @test_throws ArgumentError("the snapshots of a GRMHDSequence differ in the fluid record type") GRMHDSequence(
+        [s1, setproperties(load_koral(store, "snap002000"; fields = (:ρ, :ũ), MBH = 6.5e9u"Msun", M_unit = 5e-8u"Msun"); t = 120.0)])
+    @test_throws ArgumentError("the snapshot times [100.0, 103.0, 103.0] are not strictly increasing") GRMHDSequence([s1, s2, @set s3.t = 103.0])
+    @test_throws ArgumentError("the snapshot times [103.0, 100.0] are not strictly increasing") GRMHDSequence([s2, s1])
+
+    # units and radial extent as the snapshot's; missing units throw as for a snapshot
+    @test (r_min(seq), r_max(seq)) === (r_min(s1), r_max(s1))
+    @test lunit(seq) === lunit(s1) && rhounit(seq) === rhounit(s1) && bunit(seq) === bunit(s1)
+    @test eddington_mass_unit(seq) === eddington_mass_unit(s1)
+    seq0 = GRMHDSequence(map(s -> @set(s.MBH = nothing), [s1, s2]))
+    @test_throws "lunit needs MBH," lunit(seq0)
+    @test_throws "bunit needs MBH," bunit(seq0)
+
+    # Adapt identity move keeps names, values and types
+    seq2 = Adapt.adapt(Array, seq)
+    @test typeof(seq2) == typeof(seq)
+    @test dimnames(seq2.fluid) == (:φ, :θ, :r, :t) && seq2.fluid == seq.fluid
+    @test seq2.t == seq.t && seq2.grid == seq.grid && seq2.grid.r_extent === seq.grid.r_extent
+    @test (seq2.R, seq2.spin, seq2.gam, seq2.M_unit, seq2.MBH) === (seq.R, seq.spin, seq.gam, seq.M_unit, seq.MBH)
+    @test sample(seq2, 3.0, -4.0, 2.0, 106.6, Nearest()) === sample(s3, 3.0, -4.0, 2.0)
+end
+
 @testitem "raw .h5 cross-check (optional, isfile-guarded)" begin
     using HDF5, StaticArrays, Zarr
     using GRMHDSnapshots: sample
