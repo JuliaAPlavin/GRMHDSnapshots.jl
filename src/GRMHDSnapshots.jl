@@ -48,12 +48,12 @@ with the same cell counts `bs`, those of the fluid array `(φ, θ, r, block)`. B
 native `startx + coord[b]·ext0/2^l` to `startx + (coord[b] + 1)·ext0/2^l`; its 0-based cell `i` is centred at
 `startx + (coord[b]·bs + i + 1/2)·ext0/(bs·2^l)`. `sample` takes the nearest cell.
 """
-struct BlockGrid{C, Tb, V, S, Re}
+struct BlockGrid{C, Tb, L, P, S, Re}
     coords::C                 # native → Kerr-Schild map: HAMRSph() or a HAMRCyl
     table::Tb                 # Int32 (r, θ, φ) block lattice at level `lmax`: the block owning each slot, 0 = none
     lmax::SVector{3,Int32}
-    level::V                  # per block: refinement level per direction (r, θ, φ), SVector{3,Int32}
-    coord::V                  # per block: its position per direction, in units of its own size
+    level::L                  # per block: refinement level per direction (r, θ, φ), SVector{3,Int32}
+    coord::P                  # per block: its position per direction, in units of its own size
     startx::S                 # native coordinates of the grid's lower corner, SVector{3}
     ext0::S                   # native extent of a level-0 block, SVector{3}
     r_extent::Re              # radial interval with data; all blocks overlapping it are present
@@ -865,12 +865,12 @@ end
     X1, X2 = native_coord(g.coords, r, atan(sqrt(q[1]^2 + q[2]^2), q[3]))
     x = (X1 - g.startx[1], X2 - g.startx[2], _wrap2π(atan(q[2], q[1]) - g.startx[3]))
     e = Tuple(g.ext0)
-    s = map((xd, ed, L, n) -> _cell_index(xd, ed/(1 << L), 0, n), x, e, Tuple(g.lmax), size(g.table))
+    s = map((xd, ed, L, n) -> _cell_index(xd, ed/(one(Int32) << (L % UInt32)), 0, n), x, e, Tuple(g.lmax), size(g.table))
     b = @inbounds g.table[(s .+ 1)...]
     iszero(b) && return nothing
     l = @inbounds g.level[b]; c = @inbounds g.coord[b]
     bs = (size(A, 3), size(A, 2), size(A, 1))
-    i, j, k = map((xd, ed, ld, cd, n) -> _cell_index(xd, ed/(n << ld), cd*n, n), x, e, Tuple(l), Tuple(c), bs)
+    i, j, k = map((xd, ed, ld, cd, n) -> _cell_index(xd, ed/((n % Int32) << (ld % UInt32)), cd*n, n), x, e, Tuple(l), Tuple(c), bs)
     @inbounds A[k+1, j+1, i+1, b]
 end
 
