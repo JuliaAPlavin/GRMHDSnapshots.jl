@@ -874,6 +874,7 @@ end
     X1, X2 = native_coord(g.coords, r, atan(sqrt(q[1]^2 + q[2]^2), q[3]))
     x = (X1 - g.startx[1], X2 - g.startx[2], _wrap2π(atan(q[2], q[1]) - g.startx[3]))
     e = Tuple(g.ext0)
+    # 32-bit shifts: GLSL has no 64-bit integers
     s = map((xd, ed, L, n) -> _cell_index(xd, ed/(one(Int32) << (L % UInt32)), 0, n), x, e, Tuple(g.lmax), size(g.table))
     b = @inbounds g.table[(s .+ 1)...]
     iszero(b) && return nothing
