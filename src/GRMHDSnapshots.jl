@@ -18,6 +18,7 @@ using ZarrZfp
 export GRMHDSnapshot, GRMHDSequence, Nearest, snapshot, TensorGrid, BlockGrid, load_snapshot, resample, load_koral, load_iharm, load_hamr, load_grid, r_min, r_max,
     plasma_state, map_plasma, fluid_ucon, fluid_velocity, flow_speed, proper_velocity, lapse, grav_redshift, volume_ratio, ks_to_bl, lunit, rhounit, bunit, eddington_mass_unit,
     comoving_bsq, comoving_B_gauss, bfield_magnitude, magnetization, plasma_beta
+public grid_sample, native_coord
 
 include("coordinates.jl")
 
@@ -773,9 +774,17 @@ Maximum radial grid coordinate.
 """
 r_max(s::_SnapshotOrSequence) = rightendpoint(r_extent(s.grid))
 
-# The grid interface: `r_extent(grid)`, the radial interval with data; `_grid_sample(grid, fluid, q)`, the fluid record
-# at the grid-frame Cartesian point q in grid components, or `nothing` outside the grid; `_grid_zero(grid, fluid, q)`,
-# the out-of-grid record, of the type `_grid_sample` returns inside at q; `_map_cells(f, grid, snap, foreach_r)`.
+# The grid interface: `r_extent(grid)`, the radial interval with data; `grid_sample(grid, A, q)`; `_grid_zero(grid, A, q)`,
+# the out-of-grid record, of the type `grid_sample` returns inside at q; `_map_cells(f, grid, snap, foreach_r)`.
+"""
+    grid_sample(grid, A, q)
+
+The value at the grid-frame Cartesian point `q` of the array `A` of cell values, numbers or fluid records in grid
+components. On a [`TensorGrid`](@ref), `A` has the named dims `(φ, θ, r)` and is interpolated; on a [`BlockGrid`](@ref),
+the dims `(φ, θ, r, block)`, and the value is the nearest cell's. `nothing` outside the grid.
+"""
+function grid_sample end
+
 r_extent(g::TensorGrid) = g.r_extent
 r_extent(g::BlockGrid) = g.r_extent
 
@@ -839,7 +848,7 @@ _zero(::Type{T}) where {T<:NamedTuple} = T(map(_zero, fieldtypes(T)))
     _lerp(face(st.i, st.ji, st.tji), face(st.i + 1, st.jp, st.tjp), st.ti)
 end
 
-@inline function _grid_sample(g::TensorGrid, A, q)
+@inline function grid_sample(g::TensorGrid, A, q)
     st = _sample_stencil(g, size(A, :φ), q...)
     st === nothing ? nothing : _apply_stencil(st, A)
 end
@@ -858,7 +867,7 @@ end
 
 # Nearest cell: the record of the cell holding q, its indices clamped into the block (points beyond the θ range, round-off
 # at block faces). `nothing` also for a slot without a block.
-@inline function _grid_sample(g::BlockGrid, A, q)
+@inline function grid_sample(g::BlockGrid, A, q)
     r = sqrt(q[1]^2 + q[2]^2 + q[3]^2)
     (r < leftendpoint(r_extent(g)) || r > rightendpoint(r_extent(g))) && return nothing
     # not `hypot`: Base computes it for Float32 in Float64
@@ -953,7 +962,7 @@ end
     R = _rotation(Rv)
     p = SVector(x, y, z)
     q = R'*p
-    v = _grid_sample(grid, fluid, q)
+    v = grid_sample(grid, fluid, q)
     # Not converted: the frame is NaN at r = 0.
     v === nothing && return map(c -> _tospin_zero(c, p), _grid_zero(grid, fluid, q))
     fr = _sample_frame(R, p, q)

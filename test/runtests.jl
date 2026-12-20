@@ -1382,7 +1382,7 @@ end
 
 @testitem "BlockGrid: nearest-cell lookup on a synthetic AMR grid" begin
     using StaticArrays, NamedDims, Adapt
-    using GRMHDSnapshots: sample, HAMRSph, HAMRCyl, bl_coord, native_coord, _block_table, _grid_sample, _tospin,
+    using GRMHDSnapshots: sample, HAMRSph, HAMRCyl, bl_coord, native_coord, _block_table, grid_sample, _tospin,
         _sample_frame, r_extent
     using GRMHDSnapshots.IntervalSets: Interval
 
@@ -1442,7 +1442,7 @@ end
         @test all(o -> (q = at(b, i, j, k, o); sample(snap, q...) == expect(q, b, i, j, k)), offs)
     end
     (b, i, j, k) = cells[100]
-    @test _grid_sample(g, fluid, at(b, i, j, k, zero(SVector{3}))) === fluid[k+1, j+1, i+1, b]
+    @test grid_sample(g, fluid, at(b, i, j, k, zero(SVector{3}))) === fluid[k+1, j+1, i+1, b]
     @test sample(snap, at(5, 1, 1, 3, zero(SVector{3}))...).ug ≈ 2.8 rtol = 1e-15
     @test any(c -> centre(c...)[3] > π, cells)
     @test all(c -> ref(centre(c...)) == c, cells)
@@ -1482,7 +1482,7 @@ end
     RT32 = @NamedTuple{ρ::Float32, ug::Float32, ũ::SVector{3,Float32}, B::SVector{3,Float32}}
     @test @inferred(sample(snap32, Float32.(q)...)) isa RT32
     @test @inferred(sample(snap32, 0f0, 0f0, 1f3)) isa RT32
-    @test !occursin("Float64", string(code_typed(_grid_sample, Tuple{typeof(g32), typeof(fluid32), SVector{3,Float32}})))
+    @test !occursin("Float64", string(code_typed(grid_sample, Tuple{typeof(g32), typeof(fluid32), SVector{3,Float32}})))
     alloc(snap32, Float32.(q))
     @test alloc(snap32, Float32.(q)) == 0
     for (b, i, j, k) in cells
